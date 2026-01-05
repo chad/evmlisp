@@ -1,0 +1,25 @@
+{
+  "name": "evmlisp",
+  "version": "1.0.0",
+  "description": "A Lisp-like programming language for the EVM",
+  "main": "src/index.js",
+  "bin": {
+    "evmlisp": "./bin/evmlisp.js"
+  },
+  "scripts": {
+    "test": "node test/test.js",
+    "compile": "node bin/evmlisp.js"
+  },
+  "keywords": [
+    "evm",
+    "ethereum",
+    "lisp",
+    "smart-contracts",
+    "compiler"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "js-sha3": "^0.9.3"
+  }
+}

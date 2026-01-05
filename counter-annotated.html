@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Counter.lisp - Connected Bytecode Viewer</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+      background: #1e1e1e;
+      color: #d4d4d4;
+      overflow: hidden;
+    }
+
+    .header {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      padding: 15px 30px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 100;
+    }
+
+    h1 {
+      color: white;
+      font-size: 1.3em;
+      margin-bottom: 5px;
+    }
+
+    .subtitle {
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 0.85em;
+    }
+
+    .main-container {
+      position: fixed;
+      top: 80px;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+    }
+
+    .mapping-group {
+      display: flex;
+      border-bottom: 2px solid #3e3e42;
+      background: #252526;
+      transition: background 0.2s;
+    }
+
+    .mapping-group:hover {
+      background: #2a2a2a;
+    }
+
+    .group-header {
+      background: #2d2d30;
+      padding: 10px 20px;
+      font-weight: bold;
+      color: #4ec9b0;
+      border-bottom: 1px solid #3e3e42;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.9em;
+    }
+
+    .group-header::before {
+      content: '▼';
+      font-size: 0.7em;
+    }
+
+    .source-side {
+      flex: 1;
+      padding: 20px;
+      border-right: 3px solid #4ec9b0;
+      position: relative;
+    }
+
+    .bytecode-side {
+      flex: 1;
+      padding: 20px;
+      background: #1e1e1e;
+    }
+
+    .code-pair {
+      display: flex;
+      margin-bottom: 15px;
+      position: relative;
+      padding: 10px;
+      border-radius: 4px;
+      transition: all 0.2s;
+    }
+
+    .code-pair:hover {
+      background: rgba(78, 201, 176, 0.05);
+      transform: scale(1.01);
+    }
+
+    .code-pair::before {
+      content: attr(data-number);
+      position: absolute;
+      left: -25px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: #4ec9b0;
+      color: #1e1e1e;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.75em;
+      font-weight: bold;
+    }
+
+    .lisp-code {
+      flex: 1;
+      font-size: 13px;
+      line-height: 1.6;
+      color: #d4d4d4;
+      padding-right: 15px;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+    }
+
+    .arrow {
+      width: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.5em;
+      color: #4ec9b0;
+      opacity: 0.3;
+      transition: opacity 0.2s;
+    }
+
+    .code-pair:hover .arrow {
+      opacity: 1;
+      animation: pulse 1s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.2); }
+    }
+
+    .bytecode-list {
+      flex: 2;
+      font-size: 12px;
+    }
+
+    .bytecode-instruction {
+      display: flex;
+      align-items: center;
+      padding: 3px 8px;
+      margin: 2px 0;
+      background: #252526;
+      border-radius: 3px;
+      cursor: help;
+      transition: all 0.15s;
+      border-left: 3px solid transparent;
+    }
+
+    .bytecode-instruction:hover {
+      background: #2d2d30;
+      border-left-color: #4ec9b0;
+      transform: translateX(3px);
+    }
+
+    .opcode {
+      color: #dcdcaa;
+      font-weight: bold;
+      min-width: 100px;
+    }
+
+    .opcode-args {
+      color: #ce9178;
+      flex: 1;
+      margin-right: 10px;
+    }
+
+    .hex-bytes {
+      color: #858585;
+      font-size: 0.85em;
+      font-family: monospace;
+    }
+
+    .instruction-desc {
+      color: #858585;
+      font-size: 0.85em;
+      font-style: italic;
+      margin-left: 10px;
+      flex: 1;
+    }
+
+    /* Syntax highlighting */
+    .keyword { color: #569cd6; font-weight: bold; }
+    .function { color: #dcdcaa; }
+    .string { color: #ce9178; }
+    .number { color: #b5cea8; }
+    .comment { color: #6a9955; font-style: italic; }
+
+    .tooltip {
+      position: fixed;
+      background: #2d2d30;
+      border: 2px solid #4ec9b0;
+      border-radius: 6px;
+      padding: 12px 16px;
+      max-width: 400px;
+      z-index: 1000;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.6);
+    }
+
+    .tooltip.visible {
+      opacity: 1;
+    }
+
+    .tooltip-title {
+      color: #4ec9b0;
+      font-weight: bold;
+      margin-bottom: 6px;
+      font-size: 1.1em;
+    }
+
+    .tooltip-desc {
+      color: #d4d4d4;
+      margin-bottom: 6px;
+      line-height: 1.4;
+    }
+
+    .tooltip-stack {
+      color: #858585;
+      font-size: 0.85em;
+      border-top: 1px solid #3e3e42;
+      padding-top: 6px;
+      margin-top: 6px;
+    }
+
+    ::-webkit-scrollbar {
+      width: 10px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: #1e1e1e;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #424242;
+      border-radius: 5px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #4e4e4e;
+    }
+
+    .legend {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #2d2d30;
+      border: 1px solid #4ec9b0;
+      border-radius: 6px;
+      padding: 10px 15px;
+      font-size: 0.8em;
+      z-index: 50;
+    }
+
+    .legend-title {
+      color: #4ec9b0;
+      font-weight: bold;
+      margin-bottom: 5px;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 3px 0;
+      color: #d4d4d4;
+    }
+
+    .legend-circle {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #4ec9b0;
+    }
+
+    .section-title {
+      background: #2d2d30;
+      color: #4ec9b0;
+      padding: 12px 20px;
+      font-weight: bold;
+      font-size: 1.05em;
+      border-left: 5px solid #4ec9b0;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .section-title::before {
+      content: '📍';
+    }
+
+    .empty-bytecode {
+      color: #858585;
+      font-style: italic;
+      font-size: 0.9em;
+      padding: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>🔗 Counter.lisp - Line-by-Line Bytecode Mapping</h1>
+    <div class="subtitle">Each Lisp expression is directly connected to its generated bytecode instructions</div>
+  </div>
+
+  <div class="main-container" id="content"></div>
+
+  <div class="legend">
+    <div class="legend-title">How to Read</div>
+    <div class="legend-item">
+      <div class="legend-circle"></div>
+      <span>Number = execution order</span>
+    </div>
+    <div class="legend-item">
+      <span>→</span>
+      <span>Arrow connects Lisp to bytecode</span>
+    </div>
+    <div class="legend-item">
+      <span>🖱️</span>
+      <span>Hover on bytecode for details</span>
+    </div>
+  </div>
+
+  <div class="tooltip" id="tooltip">
+    <div class="tooltip-title"></div>
+    <div class="tooltip-desc"></div>
+    <div class="tooltip-stack"></div>
+  </div>
+
+  <script>
+    const opcodeInfo = {
+      'PUSH0': { desc: 'Push 0 onto stack', stack: '[] → [0]', gas: '2' },
+      'PUSH1': { desc: 'Push 1-byte value', stack: '[] → [value]', gas: '3' },
+      'PUSH3': { desc: 'Push 3-byte value', stack: '[] → [value]', gas: '3' },
+      'PUSH4': { desc: 'Push 4-byte value', stack: '[] → [value]', gas: '3' },
+      'CALLDATASIZE': { desc: 'Get calldata size', stack: '[] → [size]', gas: '2' },
+      'CALLDATALOAD': { desc: 'Load 32 bytes from calldata', stack: '[offset] → [data]', gas: '3' },
+      'LT': { desc: 'Less-than comparison', stack: '[a, b] → [a < b]', gas: '3' },
+      'GT': { desc: 'Greater-than comparison', stack: '[a, b] → [a > b]', gas: '3' },
+      'EQ': { desc: 'Equality check', stack: '[a, b] → [a == b]', gas: '3' },
+      'ISZERO': { desc: 'Check if zero', stack: '[a] → [a == 0]', gas: '3' },
+      'SHR': { desc: 'Logical right shift', stack: '[shift, value] → [result]', gas: '3' },
+      'DUP1': { desc: 'Duplicate top item', stack: '[a] → [a, a]', gas: '3' },
+      'DUP2': { desc: 'Duplicate 2nd item', stack: '[a, b] → [a, b, a]', gas: '3' },
+      'SWAP1': { desc: 'Swap top two items', stack: '[a, b] → [b, a]', gas: '3' },
+      'POP': { desc: 'Remove top item', stack: '[a] → []', gas: '2' },
+      'JUMPI': { desc: 'Conditional jump', stack: '[dest, cond] → []', gas: '10' },
+      'JUMPDEST': { desc: 'Jump destination marker', stack: '[] → []', gas: '1' },
+      'SLOAD': { desc: 'Load from storage', stack: '[slot] → [value]', gas: '200-2100' },
+      'SSTORE': { desc: 'Store to storage', stack: '[slot, value] → []', gas: '5000-20000' },
+      'MSTORE': { desc: 'Store to memory', stack: '[offset, value] → []', gas: '3+' },
+      'ADD': { desc: 'Addition', stack: '[a, b] → [a + b]', gas: '3' },
+      'SUB': { desc: 'Subtraction', stack: '[a, b] → [a - b]', gas: '3' },
+      'RETURN': { desc: 'Return from contract', stack: '[offset, size] → []', gas: '0+' },
+      'REVERT': { desc: 'Revert transaction', stack: '[offset, size] → []', gas: '0+' },
+      'STOP': { desc: 'Stop execution', stack: '[] → []', gas: '0' }
+    };
+
+    const mappings = [
+      {
+        title: '🎯 Contract Dispatcher Setup',
+        pairs: [
+          {
+            lisp: '(contract Counter',
+            desc: 'Contract wrapper - generates function dispatcher',
+            bytecode: [
+              { op: 'PUSH1', arg: '0x04', hex: '6004' },
+              { op: 'CALLDATASIZE', arg: '', hex: '36' },
+              { op: 'LT', arg: '', hex: '10' },
+              { op: 'PUSH3', arg: '0x00008e', hex: '62008e' },
+              { op: 'JUMPI', arg: '', hex: '57' }
+            ]
+          },
+          {
+            lisp: 'Extract function selector',
+            desc: 'Read first 4 bytes of calldata',
+            bytecode: [
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'CALLDATALOAD', arg: '', hex: '35' },
+              { op: 'PUSH1', arg: '0xe0', hex: '60e0' },
+              { op: 'SHR', arg: '', hex: '1c' }
+            ]
+          }
+        ]
+      },
+      {
+        title: '📖 get() Function - Read Counter Value',
+        pairs: [
+          {
+            lisp: '(external "get()" []',
+            desc: 'Check if function selector matches get()',
+            bytecode: [
+              { op: 'DUP1', arg: '', hex: '80' },
+              { op: 'PUSH4', arg: '0x6d4ce63c', hex: '636d4ce63c' },
+              { op: 'EQ', arg: '', hex: '14' },
+              { op: 'ISZERO', arg: '', hex: '15' },
+              { op: 'PUSH3', arg: '0x000027', hex: '62000027' },
+              { op: 'JUMPI', arg: '', hex: '57' }
+            ]
+          },
+          {
+            lisp: '  (sload 0)',
+            desc: '💾 Load counter from storage slot 0',
+            bytecode: [
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'SLOAD', arg: '', hex: '54' }
+            ]
+          },
+          {
+            lisp: '  (mstore 0 value)',
+            desc: 'Store value in memory at offset 0',
+            bytecode: [
+              { op: 'DUP1', arg: '', hex: '80' },
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'MSTORE', arg: '', hex: '52' }
+            ]
+          },
+          {
+            lisp: '  (return 0 32)',
+            desc: '✅ Return 32 bytes from memory',
+            bytecode: [
+              { op: 'PUSH1', arg: '0x20', hex: '6020' },
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'RETURN', arg: '', hex: 'f3' }
+            ]
+          }
+        ]
+      },
+      {
+        title: '➕ increment() Function - Add 1 to Counter',
+        pairs: [
+          {
+            lisp: '(external "increment()" []',
+            desc: 'Check if selector matches increment()',
+            bytecode: [
+              { op: 'DUP1', arg: '', hex: '80' },
+              { op: 'PUSH4', arg: '0xd09de08a', hex: '63d09de08a' },
+              { op: 'EQ', arg: '', hex: '14' },
+              { op: 'ISZERO', arg: '', hex: '15' },
+              { op: 'PUSH3', arg: '0x000044', hex: '62000044' },
+              { op: 'JUMPI', arg: '', hex: '57' }
+            ]
+          },
+          {
+            lisp: '  (sload 0)',
+            desc: '💾 Load current counter value',
+            bytecode: [
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'SLOAD', arg: '', hex: '54' }
+            ]
+          },
+          {
+            lisp: '  (+ current 1)',
+            desc: '➕ Add 1 to the counter',
+            bytecode: [
+              { op: 'PUSH1', arg: '0x01', hex: '6001' },
+              { op: 'DUP1', arg: '', hex: '80' },
+              { op: 'ADD', arg: '', hex: '01' }
+            ]
+          },
+          {
+            lisp: '  (sstore 0 new-val)',
+            desc: '💾 Store incremented value back',
+            bytecode: [
+              { op: 'DUP1', arg: '', hex: '80' },
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'SSTORE', arg: '', hex: '55' }
+            ]
+          },
+          {
+            lisp: '  (stop)',
+            desc: '✅ End execution successfully',
+            bytecode: [
+              { op: 'STOP', arg: '', hex: '00' }
+            ]
+          }
+        ]
+      },
+      {
+        title: '➖ decrement() Function - Subtract 1 from Counter',
+        pairs: [
+          {
+            lisp: '(external "decrement()" []',
+            desc: 'Check if selector matches decrement()',
+            bytecode: [
+              { op: 'DUP1', arg: '', hex: '80' },
+              { op: 'PUSH4', arg: '0x2baeceb7', hex: '632baeceb7' },
+              { op: 'EQ', arg: '', hex: '14' },
+              { op: 'ISZERO', arg: '', hex: '15' },
+              { op: 'PUSH3', arg: '0x00006b', hex: '6200006b' },
+              { op: 'JUMPI', arg: '', hex: '57' }
+            ]
+          },
+          {
+            lisp: '  (sload 0)',
+            desc: '💾 Load current counter value',
+            bytecode: [
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'SLOAD', arg: '', hex: '54' }
+            ]
+          },
+          {
+            lisp: '  (require (> current 0))',
+            desc: '✓ Check counter > 0, revert if not',
+            bytecode: [
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'DUP2', arg: '', hex: '81' },
+              { op: 'GT', arg: '', hex: '11' },
+              { op: 'ISZERO', arg: '', hex: '15' },
+              { op: 'PUSH3', arg: '0x00005f', hex: '6200005f' },
+              { op: 'JUMPI', arg: '', hex: '57' }
+            ]
+          },
+          {
+            lisp: '  (- current 1)',
+            desc: '➖ Subtract 1 from counter',
+            bytecode: [
+              { op: 'PUSH1', arg: '0x01', hex: '6001' },
+              { op: 'DUP1', arg: '', hex: '80' },
+              { op: 'SUB', arg: '', hex: '03' }
+            ]
+          },
+          {
+            lisp: '  (sstore 0 result)',
+            desc: '💾 Store decremented value',
+            bytecode: [
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'SSTORE', arg: '', hex: '55' }
+            ]
+          },
+          {
+            lisp: '  (stop)',
+            desc: '✅ End execution',
+            bytecode: [
+              { op: 'STOP', arg: '', hex: '00' }
+            ]
+          }
+        ]
+      },
+      {
+        title: '🎯 set(uint256) Function - Set Counter to Value',
+        pairs: [
+          {
+            lisp: '(external "set(uint256)" [value]',
+            desc: 'Check if selector matches set()',
+            bytecode: [
+              { op: 'JUMPDEST', arg: '', hex: '5b' },
+              { op: 'DUP1', arg: '', hex: '80' },
+              { op: 'PUSH4', arg: '0x60fe47b1', hex: '6360fe47b1' },
+              { op: 'EQ', arg: '', hex: '14' },
+              { op: 'ISZERO', arg: '', hex: '15' },
+              { op: 'PUSH3', arg: '0x00008e', hex: '6200008e' },
+              { op: 'JUMPI', arg: '', hex: '57' }
+            ]
+          },
+          {
+            lisp: '  Validate calldata size',
+            desc: '✓ Ensure we have parameter (36 bytes)',
+            bytecode: [
+              { op: 'CALLDATASIZE', arg: '', hex: '36' },
+              { op: 'PUSH1', arg: '0x24', hex: '6024' },
+              { op: 'LT', arg: '', hex: '10' },
+              { op: 'ISZERO', arg: '', hex: '15' },
+              { op: 'PUSH3', arg: '0x000086', hex: '62000086' },
+              { op: 'JUMPI', arg: '', hex: '57' }
+            ]
+          },
+          {
+            lisp: '  Load parameter from calldata',
+            desc: '📥 Read the value parameter',
+            bytecode: [
+              { op: 'PUSH1', arg: '0x04', hex: '6004' },
+              { op: 'CALLDATALOAD', arg: '', hex: '35' }
+            ]
+          },
+          {
+            lisp: '  (sstore 0 value)',
+            desc: '💾 Store the value directly to slot 0',
+            bytecode: [
+              { op: 'DUP1', arg: '', hex: '80' },
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'SSTORE', arg: '', hex: '55' }
+            ]
+          },
+          {
+            lisp: '  (stop)',
+            desc: '✅ End execution',
+            bytecode: [
+              { op: 'STOP', arg: '', hex: '00' }
+            ]
+          }
+        ]
+      },
+      {
+        title: '⚠️ Fallback - Unknown Function',
+        pairs: [
+          {
+            lisp: 'No matching function selector',
+            desc: '❌ Revert if no function matches',
+            bytecode: [
+              { op: 'JUMPDEST', arg: '', hex: '5b' },
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'PUSH0', arg: '', hex: '5f' },
+              { op: 'REVERT', arg: '', hex: 'fd' }
+            ]
+          }
+        ]
+      }
+    ];
+
+    function highlightSyntax(code) {
+      return code
+        .replace(/"([^"]*)"/g, '<span class="string">"$1"</span>')
+        .replace(/\b(\d+)\b/g, '<span class="number">$1</span>')
+        .replace(/\b(contract|external|let|require|sload|sstore|mstore|return|stop)\b/g, '<span class="keyword">$1</span>')
+        .replace(/\(([a-z][a-z\-]*|[+\-*/<>=!]+)(?=[\s\)]|$)/g, '(<span class="function">$1</span>');
+    }
+
+    function renderContent() {
+      const container = document.getElementById('content');
+      let pairNumber = 1;
+
+      mappings.forEach(section => {
+        const sectionDiv = document.createElement('div');
+        sectionDiv.innerHTML = `<div class="section-title">${section.title}</div>`;
+
+        section.pairs.forEach(pair => {
+          const groupDiv = document.createElement('div');
+          groupDiv.className = 'mapping-group';
+
+          const pairDiv = document.createElement('div');
+          pairDiv.className = 'code-pair';
+          pairDiv.dataset.number = pairNumber++;
+
+          // Left side - Lisp code
+          const lispDiv = document.createElement('div');
+          lispDiv.className = 'source-side';
+          lispDiv.innerHTML = `
+            <div class="lisp-code">${highlightSyntax(pair.lisp)}</div>
+          `;
+
+          // Arrow
+          const arrowDiv = document.createElement('div');
+          arrowDiv.className = 'arrow';
+          arrowDiv.innerHTML = '→';
+
+          // Right side - Bytecode
+          const bytecodeDiv = document.createElement('div');
+          bytecodeDiv.className = 'bytecode-side';
+
+          const bytecodeList = document.createElement('div');
+          bytecodeList.className = 'bytecode-list';
+
+          if (pair.bytecode && pair.bytecode.length > 0) {
+            pair.bytecode.forEach(inst => {
+              const instDiv = document.createElement('div');
+              instDiv.className = 'bytecode-instruction';
+              instDiv.dataset.opcode = inst.op;
+
+              const argText = inst.arg ? ` <span class="opcode-args">${inst.arg}</span>` : '';
+              instDiv.innerHTML = `
+                <span class="opcode">${inst.op}</span>
+                ${argText}
+                <span class="hex-bytes">${inst.hex}</span>
+              `;
+
+              bytecodeList.appendChild(instDiv);
+            });
+          }
+
+          bytecodeDiv.appendChild(bytecodeList);
+
+          pairDiv.appendChild(lispDiv);
+          pairDiv.appendChild(arrowDiv);
+          pairDiv.appendChild(bytecodeDiv);
+
+          groupDiv.appendChild(pairDiv);
+          sectionDiv.appendChild(groupDiv);
+        });
+
+        container.appendChild(sectionDiv);
+      });
+    }
+
+    // Tooltip
+    const tooltip = document.getElementById('tooltip');
+
+    document.addEventListener('mouseover', (e) => {
+      const inst = e.target.closest('.bytecode-instruction');
+      if (!inst) {
+        tooltip.classList.remove('visible');
+        return;
+      }
+
+      const opcode = inst.dataset.opcode;
+      const info = opcodeInfo[opcode] || {};
+
+      tooltip.querySelector('.tooltip-title').textContent = opcode;
+      tooltip.querySelector('.tooltip-desc').textContent = info.desc || 'EVM operation';
+      tooltip.querySelector('.tooltip-stack').textContent =
+        info.stack ? `Stack: ${info.stack} | Gas: ${info.gas}` : '';
+
+      tooltip.classList.add('visible');
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (tooltip.classList.contains('visible')) {
+        tooltip.style.left = (e.clientX + 15) + 'px';
+        tooltip.style.top = (e.clientY + 15) + 'px';
+      }
+    });
+
+    renderContent();
+  </script>
+</body>
+</html>
